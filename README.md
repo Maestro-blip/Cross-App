@@ -349,3 +349,134 @@ Remove-Item Env:CROSSAPP_DATA_PATH
 ```
 
 Самоперевірка: `git grep -nF 'C:\' -- src` і `git grep local-dev-key` — порожньо; видалений `bin/.../data` створюється заново; `git status` після `user-secrets set` чистий; тести — 21 метод / 26 запусків.
+
+
+
+План демонстрації
+1. Запустити тести
+   dotnet test tests/Core.Tests
+2. Показати асинхронний імпорт і передачу CancellationToken
+   У Program.cs показати створення токена та передачу в ImportAsync; у CatalogService.cs — передачу в LoadAsync; у JsonCatalogImporter.cs — useAsync: true, await і ThrowIfCancellationRequested().
+3. Продемонструвати скасування
+   dotnet run --project src/Cli -- --import-async data/big.json --cancel-after 1
+4. Продемонструвати файл із некоректними даними
+   dotnet run --project src/Cli -- --import-async data/supplies-bad.json
+5. Показати тест події
+   У tests/Core.Tests/CatalogServiceTests.cs знайти Add_RaisesChangedExactlyOnce. Тест перевіряє, що Changed спрацювала рівно один раз, використовуючи сховище в пам’яті.
+Додаткові завдання
+1. Згенерувати великий файл для демонстрацій
+   dotnet run --project src/Cli -- --gen-big 500000
+2. Показати потоковий імпорт
+   dotnet run --project src/Cli -- --import-async data/big.json --stream
+3. Показати таймаут імпорту
+   dotnet run --project src/Cli -- --import-async data/big.json --timeout 1
+4. Показати прогрес імпорту
+   dotnet run --project src/Cli -- --import-async data/supplies.json
+
+
+План демонстрації (лаб 9)
+1. appsettings.json і таблиця ключів у README
+   Відкрити src/Cli/appsettings.json, appsettings.Development.json, appsettings.Production.json — секретів немає.
+   Показати в README розділ «Лаб 9»: таблиця ключів і порядок джерел.
+   dotnet run --project src/Cli -f net10.0 -- config
+2. Запуск з кореня solution і з src/Cli — шлях до даних однаковий
+   dotnet run --project src/Cli -f net10.0 -- export
+   cd src/Cli && dotnet run -f net10.0 -- export && cd ../..
+   У src/Core/Configuration/AppOptions.cs показати ResolveFullPath (Path.Combine + Path.GetFullPath), у src/Cli/AppConfig.cs — SetBasePath(AppContext.BaseDirectory).
+3. Змінити CROSSAPP_DATA_PATH, зробити експорт, відкрити новий файл
+   CROSSAPP_DATA_PATH=/tmp/crossapp-data dotnet run --project src/Cli -f net10.0 -- export
+   cat /tmp/crossapp-data/items.json
+   (PowerShell: $env:CROSSAPP_DATA_PATH = "C:\Users\st\data")
+4. Атомарний запис і секрет
+   У src/Core/Storage/CatalogJsonFile.cs показати Write: запис у .tmp, потім File.Move(tmp, path, overwrite: true).
+   dotnet user-secrets list --project src/Cli
+   git grep local-dev-key        (порожньо)
+   git status                    (чисто)
+   ls ~/.microsoft/usersecrets/001cda05-a646-4b0a-9cd8-858e192bbf9f/
+Додатково
+1. Профіль Production: лог Warning, дані в системному каталозі користувача
+   CROSSAPP_ENVIRONMENT=Production dotnet run --project src/Cli -f net10.0 -- config
+2. Секрет зі змінної середовища перекриває user-secrets
+   CROSSAPP_Integration__ApiKey=from-env dotnet run --project src/Cli -f net10.0 -- export
+3. Перевизначення аргументом командного рядка
+   dotnet run --project src/Cli -f net10.0 -- export --Storage:DataPath=tmp
+4. Імпорт: порожній unit отримує Warehouse:DefaultUnit, зіпсований JSON дає зрозуміле повідомлення
+   dotnet run --project src/Cli -f net10.0 -- import data/items-import.json
+   dotnet run --project src/Cli -f net10.0 -- import data/items-broken.json
+5. Видалений data/ створюється заново
+   rm -rf src/Cli/bin/Debug/net10.0/data && dotnet run --project src/Cli -f net10.0 -- export
+6. Тести
+   dotnet test
+
+### Лаб 10: Minimal API, CRUD над Core, валідація, OpenAPI (Scalar)
+
+Друга точка входу `src/Api` поруч із `src/Cli`; обидві використовують той самий `Core`, Core не залежить від ASP.NET Core.
+
+- `src/Api/Program.cs` — `AddOpenApi`, `AddProblemDetails`, `AddExceptionHandler<ApiExceptionHandler>`, `AddSingleton<ICatalogStore>` (InMemory з `SampleData`), `UseExceptionHandler` + `UseStatusCodePages`, OpenAPI і Scalar лише в Development.
+- `src/Api/Contracts/` — `ProductDto` (вихідний), `SaveProductRequest` (вхідний, `TryValidate`), `StockChangeRequest`.
+- `src/Api/Endpoints/ProductEndpoints.cs` — `MapGroup("/api/products")`, `TypedResults` + `Results<...>`, сховище — параметр делегата з DI.
+- `src/Api/Errors/ApiExceptionHandler.cs` — кривий JSON → 400, `DomainException` → 409; інше → 500 без stack trace.
+- `src/Core/Storage/InMemoryCatalogStore.cs` — тепер потокобезпечний (`lock`), бо в Api це Singleton.
+- `tests/Api.Tests` — інтеграційні тести на `WebApplicationFactory<Program>`.
+
+**Порт:** `5080` (зафіксовано в `src/Api/Properties/launchSettings.json`, профіль `http`).
+
+```bash
+dotnet run --project src/Api                                  # Development, http://localhost:5080
+dotnet run --project src/Api --urls http://localhost:5080     # те саме, порт явно
+ASPNETCORE_ENVIRONMENT=Production dotnet run --project src/Api --no-launch-profile --urls http://localhost:5080
+```
+
+- Scalar UI: http://localhost:5080/scalar/v1 (лише Development)
+- OpenAPI документ: http://localhost:5080/openapi/v1.json (лише Development)
+- Запити для IDE: `src/Api/Api.http`
+
+**Маршрути**
+
+| Метод | Шлях | Тіло | Відповіді |
+|---|---|---|---|
+| GET | `/api/products` | — | 200 `ProductDto[]` |
+| GET | `/api/products/{id}` | — | 200 `ProductDto`, 404 |
+| POST | `/api/products` | `SaveProductRequest` | 201 + `Location`, 400 |
+| PUT | `/api/products/{id}` | `SaveProductRequest` | 200 `ProductDto`, 400, 404 |
+| DELETE | `/api/products/{id}` | — | 204, 404 |
+| GET | `/api/products/low-stock?threshold=5` | — | 200 `ProductDto[]`, 400 |
+| POST | `/api/products/{id}/receive` | `{ "amount": 5 }` | 200, 400, 404 |
+| POST | `/api/products/{id}/issue` | `{ "amount": 5 }` | 200, 400, 404, 409 |
+| GET | `/health` | — | 200 `{ "status": "ok" }` |
+
+**Приклади curl**
+
+```bash
+# створити → 201 Created, Location: /api/products/<id>
+curl -i -X POST http://localhost:5080/api/products -H "Content-Type: application/json" \
+  -d '{"sku":"A-100","name":"Цемент М400","unit":"мішок","quantity":40}'
+
+curl -i http://localhost:5080/api/products/<id>                       # 200
+curl -i -X PUT http://localhost:5080/api/products/<id> -H "Content-Type: application/json" \
+  -d '{"sku":"A-100","name":"Цемент М500","unit":"мішок","quantity":35}'   # 200
+curl -i -X DELETE http://localhost:5080/api/products/<id>             # 204
+curl -i http://localhost:5080/api/products/<id>                       # 404
+
+# валідація → 400 з errors.Sku / errors.Unit / errors.Quantity
+curl -i -X POST http://localhost:5080/api/products -H "Content-Type: application/json" \
+  -d '{"sku":"","name":"X","unit":"","quantity":-1}'
+
+# доменне правило → 409 Conflict
+curl -i -X POST http://localhost:5080/api/products/P-001/issue -H "Content-Type: application/json" -d '{"amount":1000}'
+
+curl -s "http://localhost:5080/api/products/low-stock?threshold=5"
+```
+
+Без `-H "Content-Type: application/json"` сервер відповідає 415. Тести: `dotnet test` (Core.Tests 26 + Api.Tests 11).
+
+План демонстрації (лаб 10)
+1. `dotnet run --project src/Api`, відкрити http://localhost:5080/scalar/v1 — видно всі маршрути.
+2. POST нового запису (Scalar «Test Request» або `Api.http` → create), скопіювати `id`, GET за id → 200.
+3. PUT з правильними даними → 200; PUT з `"name":""` → 400 з `errors.Name`.
+4. DELETE → 204, GET того ж id → 404.
+5. У `src/Api/Program.cs` показати `AddSingleton<ICatalogStore>` і `UseExceptionHandler`.
+Додатково
+1. `"quantity":"abc"` і порожнє тіло → 400, а не 500; у відповіді немає `Exception`.
+2. `POST /api/products/P-001/issue {"amount":1000}` → 409 (DomainException).
+3. `dotnet test tests/Api.Tests` — POST 201 → GET за Location 200.

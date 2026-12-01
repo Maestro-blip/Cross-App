@@ -1,0 +1,69 @@
+# Лаб 10: цикл create-read-update-delete. Запуск: dotnet run --project src/Api --urls http://localhost:5080
+# У Rider / VS Code (REST Client) запити виконуються по одному; {{create.response.body.$.id}} підставляє id з POST.
+@host = http://localhost:5080
+@json = application/json
+
+### Перевірка, що сервер живий
+GET {{host}}/health
+
+### Список товарів (20 записів із SampleData)
+GET {{host}}/api/products
+
+### Дефіцит: залишок менше 5
+GET {{host}}/api/products/low-stock?threshold=5
+
+### 1. Create → 201 Created + Location
+# @name create
+POST {{host}}/api/products
+Content-Type: {{json}}
+
+{ "sku": "A-100", "name": "Цемент М400", "unit": "мішок", "quantity": 40 }
+
+### 2. Read → 200 OK
+GET {{host}}/api/products/{{create.response.body.$.id}}
+
+### 3. Update (повна заміна) → 200 OK
+PUT {{host}}/api/products/{{create.response.body.$.id}}
+Content-Type: {{json}}
+
+{ "sku": "A-100", "name": "Цемент М500", "unit": "мішок", "quantity": 35 }
+
+### 3a. Update з порожньою назвою → 400 ValidationProblem
+PUT {{host}}/api/products/{{create.response.body.$.id}}
+Content-Type: {{json}}
+
+{ "sku": "A-100", "name": "", "unit": "мішок", "quantity": 35 }
+
+### 4. Delete → 204 No Content
+DELETE {{host}}/api/products/{{create.response.body.$.id}}
+
+### 5. Read після Delete → 404 Not Found
+GET {{host}}/api/products/{{create.response.body.$.id}}
+
+### Валідація: кілька полів одразу → 400 з errors.Sku, errors.Unit, errors.Quantity
+POST {{host}}/api/products
+Content-Type: {{json}}
+
+{ "sku": "", "name": "X", "unit": "", "quantity": -1 }
+
+### Кривий тип поля → 400, а не 500
+POST {{host}}/api/products
+Content-Type: {{json}}
+
+{ "sku": "A-1", "name": "X", "unit": "шт", "quantity": "abc" }
+
+### Порожнє тіло → 400
+POST {{host}}/api/products
+Content-Type: {{json}}
+
+### Надходження → 200
+POST {{host}}/api/products/P-001/receive
+Content-Type: {{json}}
+
+{ "amount": 5 }
+
+### Видача понад залишок → 409 Conflict (DomainException)
+POST {{host}}/api/products/P-001/issue
+Content-Type: {{json}}
+
+{ "amount": 1000 }
