@@ -3,25 +3,45 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Api.Contracts;
+using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Api.Tests;
 
 // Додаткове завдання 4: інтеграційні тести на WebApplicationFactory.
 // Фабрика піднімає справжній Program.cs у пам'яті (без порту і мережі), HttpClient ходить у нього напряму.
-// xUnit створює новий екземпляр класу на кожен тест → нова фабрика → новий Singleton-сховище з SampleData.
+// Лаб 11: xUnit створює новий екземпляр класу на кожен тест → власний тимчасовий файл SQLite.
+// Program.cs у Development застосовує міграції і заповнює порожню БД з SampleData.
 public sealed class ProductApiTests : IDisposable
 {
     private const string Route = "/api/products";
-    private readonly WebApplicationFactory<Program> _factory = new();
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"crossapp-test-{Guid.NewGuid():N}.db");
+    private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
 
-    public ProductApiTests() => _client = _factory.CreateClient();
+    public ProductApiTests()
+    {
+        _factory = CreateFactory();
+        _client = _factory.CreateClient();
+    }
+
+    // Окремий метод — щоб у тесті «перезапуску» підняти другий екземпляр Api над тим самим файлом.
+    private WebApplicationFactory<Program> CreateFactory() =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseSetting("ConnectionStrings:AppDb", $"Data Source={_dbPath}");
+            b.UseSetting("Database:SeedSampleData", "true");
+        });
 
     public void Dispose()
     {
         _client.Dispose();
         _factory.Dispose();
+        SqliteConnection.ClearAllPools(); // пул тримає файл відкритим — звільняємо перед видаленням
+        foreach (var file in new[] { _dbPath, _dbPath + "-shm", _dbPath + "-wal" })
+            File.Delete(file);
     }
 
     private static SaveProductRequest Cement(string name = "Цемент М400", int quantity = 40) =>
@@ -141,6 +161,54 @@ public sealed class ProductApiTests : IDisposable
         Assert.True(item.TryGetProperty("get", out _));
         Assert.True(item.TryGetProperty("put", out _));
         Assert.True(item.TryGetProperty("delete", out _));
+    }
+
+    [Fact]
+    public async Task Data_SurvivesRestart_OfApi()
+    {
+        var created = await (await _client.PostAsJsonAsync(Route, Cement()))
+            .Content.ReadFromJsonAsync<ProductDto>();
+
+        // «Ctrl+C і повторний запуск»: нова фабрика = новий процес Api над тим самим файлом БД.
+        using var restarted = CreateFactory();
+        using var client = restarted.CreateClient();
+        var again = await client.GetFromJsonAsync<ProductDto>($"{Route}/{created!.Id}");
+
+        Assert.Equal(created, again);
+    }
+
+    [Fact]
+    public async Task Post_DuplicateSku_Returns409_NotUniqueConstraint500()
+    {
+        Assert.Equal(HttpStatusCode.Created, (await _client.PostAsJsonAsync(Route, Cement())).StatusCode);
+
+        var duplicate = await _client.PostAsJsonAsync(Route, Cement("Інший цемент"));
+
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Contains("A-100", (await ReadJson(duplicate)).GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task Receive_AddsBatchRow_AndDeleteCascadesBatches()
+    {
+        var response = await _client.PostAsJsonAsync($"{Route}/P-001/receive", new StockChangeRequest(5));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(8, (await response.Content.ReadFromJsonAsync<ProductDto>())!.Quantity);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var batch = Assert.Single(db.Batches.Where(b => b.ProductId == "P-001"));
+            Assert.Equal(5, batch.Amount);
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"{Route}/P-001")).StatusCode);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.False(db.Batches.Any(b => b.ProductId == "P-001")); // ON DELETE CASCADE
+        }
     }
 
     private static async Task<JsonElement> ReadJson(HttpResponseMessage response) =>

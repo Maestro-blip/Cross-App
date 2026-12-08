@@ -480,3 +480,57 @@ curl -s "http://localhost:5080/api/products/low-stock?threshold=5"
 1. `"quantity":"abc"` і порожнє тіло → 400, а не 500; у відповіді немає `Exception`.
 2. `POST /api/products/P-001/issue {"amount":1000}` → 409 (DomainException).
 3. `dotnet test tests/Api.Tests` — POST 201 → GET за Location 200.
+
+### Лаб 11: EF Core + SQLite, міграції, зв'язок 1:N
+
+Сховище в пам'яті замінено на SQLite через EF Core. Маршрути, DTO і JSON не змінились — змінилась лише реєстрація `ICatalogStore` у `src/Api/Program.cs`.
+
+Напрямок залежностей: `Core` ← `Infrastructure` ← `Api`. У `src/Core/Core.csproj` немає жодного пакета EF Core.
+
+- `src/Infrastructure/Persistence/ProductRow.cs`, `BatchRow.cs` — моделі зберігання (не доменні сутності), `ProductRow 1:N BatchRow`.
+- `src/Infrastructure/Persistence/AppDbContext.cs` — Fluent API: string-ключ, `IsRequired`, `HasMaxLength`, унікальний індекс `Sku`, FK `Batches.ProductId` з `DeleteBehavior.Cascade`.
+- `src/Infrastructure/EfCatalogStore.cs` — `ICatalogStore` над EF: `ProductRow → Product` лише через `Product.Create`; читання з `AsNoTracking`, запис — `SaveChanges`; повторний артикул (`UNIQUE constraint failed`) → `DomainException` → 409.
+- `src/Infrastructure/EfReceiptLog.cs` + `Core.Abstraction.IReceiptLog` — `POST /api/products/{id}/receive` пише партію в `Batches` (аудит надходжень). PUT партій не створює.
+- `src/Infrastructure/Migrations/` — міграція `InitialCreate` і знімок моделі (у git).
+- `src/Api/Program.cs` — `AddDbContext<AppDbContext>` (Scoped) + `AddScoped<ICatalogStore, EfCatalogStore>`; у Development на старті `Database.Migrate()` і seed із `SampleData`, якщо БД порожня.
+
+**Конфігурація**
+
+| Ключ | Де | Значення за замовчуванням |
+|---|---|---|
+| `ConnectionStrings:AppDb` | `src/Api/appsettings.json`, змінна `ConnectionStrings__AppDb` | `Data Source=data/app.db` |
+| `Database:SeedSampleData` | `appsettings.Development.json` = `true`, `appsettings.json` = `false` | заповнити порожню БД 20 товарами |
+
+Відносний шлях рахується від `ContentRootPath` (каталог `src/Api`), тому файл БД — `src/Api/data/app.db` незалежно від того, з якого каталогу запущено `dotnet run` чи `dotnet ef`. Каталог `data/` створюється кодом. `*.db`, `*.db-shm`, `*.db-wal` — у `.gitignore`.
+
+**Команди міграцій** (один раз: `dotnet tool install --global dotnet-ef --version "10.*"`)
+
+```bash
+dotnet ef migrations add <Назва> --project src/Infrastructure --startup-project src/Api   # нова міграція
+dotnet ef database update        --project src/Infrastructure --startup-project src/Api   # застосувати
+dotnet ef migrations list        --project src/Infrastructure --startup-project src/Api
+dotnet ef migrations script      --project src/Infrastructure --startup-project src/Api   # SQL для Production
+sqlite3 src/Api/data/app.db ".tables"      # Batches  Products  __EFMigrationsHistory  __EFMigrationsLock
+```
+
+**Як скинути БД**
+
+```bash
+dotnet ef database drop -f --project src/Infrastructure --startup-project src/Api   # або: rm src/Api/data/app.db*
+dotnet ef database update --project src/Infrastructure --startup-project src/Api    # схема відтворюється з міграцій
+```
+
+**Перевірка збереження між запусками**
+
+```bash
+dotnet run --project src/Api
+curl -s -X POST http://localhost:5080/api/products -H "Content-Type: application/json" \
+  -d '{"sku":"A-100","name":"Цемент М400","unit":"мішок","quantity":40}'
+# Ctrl+C, знову dotnet run --project src/Api
+curl -s http://localhost:5080/api/products        # запис A-100 на місці
+curl -s -X POST http://localhost:5080/api/products -H "Content-Type: application/json" \
+  -d '{"sku":"A-100","name":"Дубль","unit":"шт","quantity":1}'   # 409, а не 500
+sqlite3 src/Api/data/app.db "select * from Products where Sku='A-100'"
+```
+
+Тести: `dotnet test` (Core.Tests 26 + Api.Tests 14). Кожен тест Api працює з власним тимчасовим файлом SQLite; є тести на збереження після «перезапуску», 409 на дубль артикула, запис партії і каскадне видалення.

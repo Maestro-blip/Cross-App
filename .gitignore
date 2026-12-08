@@ -486,3 +486,8 @@ data/big.json
 /src/Cli/data/
 /data/items.json
 secrets.json
+
+# Лаб 11: файл SQLite не комітимо — схему відтворюють міграції (dotnet ef database update)
+*.db
+*.db-shm
+*.db-wal

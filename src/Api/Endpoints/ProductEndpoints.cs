@@ -101,8 +101,9 @@ public static class ProductEndpoints
             ? TypedResults.NoContent()
             : TypedResults.NotFound();
 
+    // Лаб 11: крім зміни залишку, надходження пишеться в журнал (таблиця Batches, зв'язок 1:N).
     private static Results<Ok<ProductDto>, NotFound, ValidationProblem> Receive(
-        string id, StockChangeRequest request, ICatalogStore store)
+        string id, StockChangeRequest request, ICatalogStore store, IReceiptLog receipts)
     {
         if (!request.TryValidate(out var errors))
             return TypedResults.ValidationProblem(errors);
@@ -111,6 +112,7 @@ public static class ProductEndpoints
 
         product.RegisterArrival(request.Amount);
         store.Update(product);
+        receipts.Record(product.Id, request.Amount);
         return TypedResults.Ok(ProductDto.From(product));
     }
 

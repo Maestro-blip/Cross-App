@@ -3,11 +3,16 @@ using Api.Endpoints;
 using Api.Errors;
 using Core;
 using Core.Abstraction;
-using Core.Storage;
+using Infrastructure;
+using Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 
 // Лаб 10: друга точка входу поруч із Cli. Обидві використовують той самий Core;
 // Core не знає ні про HTTP, ні про ASP.NET Core.
+// Лаб 11: дані — у SQLite через EF Core (проєкт Infrastructure). Напрямок залежностей:
+//   Core ← Infrastructure ← Api;  Core не посилається ні на EF Core, ні на Infrastructure.
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi(options =>
@@ -26,13 +31,44 @@ builder.Services.AddExceptionHandler<ApiExceptionHandler>(); // 400 для кр�
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
 
-// Singleton: дані в пам'яті мають жити між запитами, тому екземпляр один на весь застосунок.
-// InMemoryCatalogStore потокобезпечний (lock), бо запити обробляються паралельно.
-// Тиждень 11: тут з'явиться AddDbContext + AddScoped<ICatalogStore, EfCatalogStore>(),
-// а маршрути не зміняться — вони знають лише ICatalogStore.
-builder.Services.AddSingleton<ICatalogStore>(_ => new InMemoryCatalogStore(SampleData.Products()));
+// Рядок підключення — з конфігурації (ConnectionStrings:AppDb у appsettings.json або змінна
+// ConnectionStrings__AppDb). Відносний шлях рахуємо від ContentRootPath (каталог src/Api),
+// а не від поточного каталогу терміналу — інакше dotnet ef і dotnet run створили б два різні app.db.
+var rawConnection = builder.Configuration.GetConnectionString("AppDb") ?? "Data Source=data/app.db";
+var csb = new SqliteConnectionStringBuilder(rawConnection);
+if (!Path.IsPathRooted(csb.DataSource))
+{
+    var fullPath = Path.Combine(builder.Environment.ContentRootPath, csb.DataSource);
+    Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!); // data/ може ще не існувати
+    csb.DataSource = fullPath;
+}
+
+// AddDbContext реєструє AppDbContext як Scoped: один контекст на HTTP-запит.
+// Сховище теж Scoped — воно тримає посилання на контекст запиту.
+// Маршрути не змінилися: вони, як і в лаб 10, знають лише ICatalogStore.
+builder.Services.AddDbContext<AppDbContext>(o => o.UseSqlite(csb.ConnectionString));
+builder.Services.AddScoped<ICatalogStore, EfCatalogStore>();
+builder.Services.AddScoped<IReceiptLog, EfReceiptLog>();
+builder.Services.AddSingleton(TimeProvider.System);
 
 var app = builder.Build();
+
+// У Development схема доводиться до останньої міграції під час старту.
+// У Production — лише явною командою `dotnet ef database update` (або SQL-скриптом міграцій).
+// Database:SeedSampleData = true — порожню БД заповнюємо 20 товарами з SampleData (для демо і тестів).
+if (app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    db.Database.Migrate();
+
+    if (app.Configuration.GetValue<bool>("Database:SeedSampleData") && !db.Products.Any())
+    {
+        var store = scope.ServiceProvider.GetRequiredService<ICatalogStore>();
+        foreach (var product in SampleData.Products())
+            store.Add(product);
+    }
+}
 
 // Будь-який необроблений виняток → ProblemDetails без stack trace і шляхів з диска.
 // UseStatusCodePages дає тіло ProblemDetails і для «порожніх» 404/400.
