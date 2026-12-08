@@ -51,6 +51,15 @@ builder.Services.AddScoped<ICatalogStore, EfCatalogStore>();
 builder.Services.AddScoped<IReceiptLog, EfReceiptLog>();
 builder.Services.AddSingleton(TimeProvider.System);
 
+// Лаб 12: CORS для браузерних клієнтів з іншого origin (Blazor WebAssembly, JS-фронтенд).
+// Наш Web працює в режимі Interactive Server: до Api ходить сервер Web (server-to-server), а не браузер,
+// тож для нього CORS не потрібен. Політика потрібна, щоб той самий Api працював і з WASM-клієнтом.
+// Origin = схема + хост + порт, без слеша в кінці; береться з Cors:WebOrigin.
+var webOrigin = builder.Configuration["Cors:WebOrigin"] ?? "http://localhost:5090";
+builder.Services.AddCors(o => o.AddPolicy("web", p => p.WithOrigins(webOrigin)
+                                                        .AllowAnyHeader()
+                                                        .AllowAnyMethod()));
+
 var app = builder.Build();
 
 // У Development схема доводиться до останньої міграції під час старту.
@@ -81,6 +90,8 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();                 // /openapi/v1.json
     app.MapScalarApiReference();      // /scalar/v1
 }
+
+app.UseCors("web"); // обов'язково до MapProducts, інакше маршрути не отримають CORS-заголовків
 
 app.MapGet("/health", () => TypedResults.Ok(new { status = "ok" })).WithTags("Health");
 app.MapProducts();

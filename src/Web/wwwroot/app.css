@@ -1,0 +1,49 @@
+:root { --accent: #2b5fd9; --danger: #c62828; --muted: #666; --low: #fff4d6; }
+
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #222; background: #fafafa; }
+a { color: var(--accent); }
+h1 { font-size: 1.6rem; margin: 0 0 1rem; }
+h1:focus { outline: none; }
+
+.topbar { display: flex; align-items: center; gap: 2rem; padding: .75rem 1.5rem; background: #1f2937; }
+.topbar a { color: #fff; text-decoration: none; }
+.topbar .brand { font-weight: 600; }
+.topbar nav { display: flex; gap: 1.25rem; }
+.content { max-width: 960px; margin: 1.5rem auto; padding: 0 1.5rem; }
+.page-head { display: flex; justify-content: space-between; align-items: center; }
+.hint { color: var(--muted); font-size: .9rem; }
+
+.btn { display: inline-block; padding: .4rem .9rem; border: 1px solid #bbb; border-radius: 6px; background: #fff; color: #222; text-decoration: none; cursor: pointer; font: inherit; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn-link { border: none; background: none; color: var(--accent); padding: 0 .25rem; text-decoration: underline; }
+.btn-sm { padding: .15rem .5rem; font-size: .85rem; }
+.btn[disabled] { opacity: .6; cursor: default; }
+
+.alert { padding: .75rem 1rem; border-radius: 6px; margin-bottom: 1rem; }
+.alert-danger { background: #fdecea; color: #8a1c1c; border: 1px solid #f5c2c0; }
+.alert-success { background: #e8f5e9; color: #1b5e20; border: 1px solid #b9dfbb; }
+
+.table { width: 100%; border-collapse: collapse; background: #fff; }
+.table th, .table td { padding: .5rem .75rem; border-bottom: 1px solid #e5e5e5; text-align: left; }
+.table th { background: #f0f2f5; font-weight: 600; }
+.table .num { text-align: right; }
+.table .actions { white-space: nowrap; }
+.table tr.low-stock { background: var(--low); }
+.confirm { margin-left: .5rem; }
+
+.field { display: flex; flex-direction: column; gap: .25rem; margin-bottom: .9rem; max-width: 420px; }
+.field input { padding: .45rem .6rem; border: 1px solid #bbb; border-radius: 6px; font: inherit; }
+.check { display: block; margin: .5rem 0 1rem; color: var(--muted); font-size: .9rem; }
+.buttons { display: flex; gap: .75rem; }
+
+.valid.modified:not([type=checkbox]) { outline: 1px solid #26b050; }
+.invalid { outline: 1px solid #e50000; }
+.validation-message { color: #e50000; font-size: .9rem; }
+.validation-errors { color: #8a1c1c; padding-left: 1.2rem; }
+
+#blazor-error-ui { display: none; position: fixed; bottom: 0; left: 0; right: 0; padding: .6rem 1.25rem; background: #ffe7a6; }
+#blazor-error-ui .dismiss { cursor: pointer; position: absolute; right: .75rem; }
+.blazor-error-boundary { background: #b32121; padding: 1rem; color: white; }
+.blazor-error-boundary::after { content: "Сталася помилка." }

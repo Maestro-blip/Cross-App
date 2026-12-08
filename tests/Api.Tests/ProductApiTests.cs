@@ -211,6 +211,21 @@ public sealed class ProductApiTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("http://localhost:5090", true)]   // Cors:WebOrigin — дозволено
+    [InlineData("http://evil.example", false)]    // чужий origin — заголовка немає, браузер заблокує відповідь
+    public async Task Cors_AllowsOnlyConfiguredWebOrigin(string origin, bool allowed)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Options, Route);
+        request.Headers.Add("Origin", origin);
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(allowed, response.Headers.TryGetValues("Access-Control-Allow-Origin", out var values)
+                              && values.Single() == origin);
+    }
+
     private static async Task<JsonElement> ReadJson(HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
 }

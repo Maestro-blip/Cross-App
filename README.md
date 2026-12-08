@@ -534,3 +534,54 @@ sqlite3 src/Api/data/app.db "select * from Products where Sku='A-100'"
 ```
 
 Тести: `dotnet test` (Core.Tests 26 + Api.Tests 14). Кожен тест Api працює з власним тимчасовим файлом SQLite; є тести на збереження після «перезапуску», 409 на дубль артикула, запис партії і каскадне видалення.
+
+### Лаб 12: Blazor-клієнт `src/Web` до власного Api
+
+Другий клієнт того самого Api (перший — Cli/Scalar/curl). Web знає лише базову адресу Api, маршрути `/api/products` і формат JSON. Посилань на `Core`, `Infrastructure` чи `Api` і рядка підключення до БД у `src/Web` немає.
+
+**Режим: Blazor Web App, Interactive Server** (`dotnet new blazor --interactivity Server --all-interactive`, режим задано глобально в `Components/App.razor`: `<Routes @rendermode="InteractiveServer" />`).
+C#-код компонентів виконується на сервері Web (порт 5090). Браузер отримує HTML і далі обмінюється з сервером Web подіями та різницею DOM через SignalR (WebSocket). Запити до Api робить сервер Web через `HttpClient` — це server-to-server виклик, браузер його не бачить, тому CORS для нього не потрібен.
+
+- `src/Web/Contracts/ProductModel.cs` — модель форми/рядка з DataAnnotations (лише для зручності; остаточна перевірка — в Api).
+- `src/Web/Contracts/ApiResult.cs` — `ApiResult(Ok, Message, Errors)`, `ProblemResponse` (тіло 400/409).
+- `src/Web/Services/ProductsApiClient.cs` — типізований клієнт: `ListAsync`, `FindAsync` (404 → `null`), `CreateAsync` (POST), `UpdateAsync` (PUT), `DeleteAsync`; 400 → помилки по полях, 409 → загальне повідомлення, `HttpRequestException` → «Api недоступний».
+- `src/Web/Components/Pages/Products.razor` — `/products`: таблиця, «Завантаження…», «Записів ще немає.», підсвітка залишку < `Ui:LowStockThreshold`, видалення з підтвердженням без перезавантаження сторінки.
+- `src/Web/Components/Pages/ProductEdit.razor` — `/products/new` (POST) і `/products/{Id}` (PUT): `EditForm` + `DataAnnotationsValidator`; серверні помилки 400 через `ValidationMessageStore` біля полів. Прапорець «Перевіряти у браузері» вимикає клієнтську перевірку, щоб показати помилки саме від сервера.
+- `src/Api/Program.cs` — CORS-політика `web` з origin `Cors:WebOrigin`, `app.UseCors("web")` до `MapProducts()`.
+- `tests/Web.Tests` — тести `ProductsApiClient` на фейковому `HttpMessageHandler`; `tests/Api.Tests` — тест CORS.
+
+**Конфігурація**
+
+| Проєкт | Ключ | Значення | Змінна середовища |
+|---|---|---|---|
+| Web | `Api:BaseUrl` | `http://localhost:5080` | `Api__BaseUrl` |
+| Web | `Ui:LowStockThreshold` | `5` | `Ui__LowStockThreshold` |
+| Api | `Cors:WebOrigin` | `http://localhost:5090` | `Cors__WebOrigin` |
+
+**Запуск (два процеси)**
+
+```bash
+# Термінал 1 — Api (порт 5080)
+dotnet run --project src/Api --urls http://localhost:5080
+# Термінал 2 — Web (порт 5090)
+dotnet run --project src/Web --urls http://localhost:5090
+# перевірка контракту перед UI
+curl -s http://localhost:5080/api/products
+```
+
+Відкрити http://localhost:5090/products. Порожній список для демонстрації: `rm src/Api/data/app.db*` і запуск Api з `Database__SeedSampleData=false`.
+
+| Сторінка | Маршрут UI | Виклик Api | Код відповіді |
+|---|---|---|---|
+| Список | `/products` | `GET /api/products` | 200 |
+| Створення | `/products/new` → «Зберегти» | `POST /api/products` | 201; 400 (поля); 409 (дубль артикула) |
+| Редагування (завантаження) | `/products/{id}` | `GET /api/products/{id}` | 200; 404 → «не знайдено» |
+| Редагування (збереження) | `/products/{id}` → «Зберегти» | `PUT /api/products/{id}` | 200; 400; 404 |
+| Видалення | `/products` → «Видалити» → «Так» | `DELETE /api/products/{id}` | 204; 404 |
+| Будь-яка | — | Api зупинено | «Api недоступний. Перевірте, чи запущено src/Api.» |
+
+**Навіщо CORS.** Браузер блокує читання відповіді, якщо сторінка з origin `http://localhost:5090` (або будь-якого іншого) робить `fetch` на `http://localhost:5080`, а Api не повернув `Access-Control-Allow-Origin` з цим origin. У режимі Interactive Server запит робить сервер Web, тому CORS не задіяний; у Blazor WebAssembly чи JS-клієнті без політики була б помилка «blocked by CORS policy». Scalar працює без CORS, бо відкривається з того самого origin, що й Api (`localhost:5080`).
+
+![Список товарів](docs/lab12-products.jpg)
+
+Тести: `dotnet test` (Core.Tests 26 + Api.Tests 16 + Web.Tests 5).

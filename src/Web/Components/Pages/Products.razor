@@ -1,0 +1,114 @@
+@page "/products"
+@inject ProductsApiClient Api
+@inject IConfiguration Config
+
+@* Режим відтворення задано глобально в App.razor (<Routes @rendermode="InteractiveServer" />),
+   тому кнопки й форми тут інтерактивні без окремої директиви на сторінці. *@
+
+<PageTitle>Товари</PageTitle>
+
+<div class="page-head">
+    <h1>Товари</h1>
+    <a class="btn btn-primary" href="products/new">Додати</a>
+</div>
+
+@if (message is not null)
+{
+    <div class="alert @(messageIsError ? "alert-danger" : "alert-success")">@message</div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger">
+        @error
+        <button class="btn btn-link" @onclick="LoadAsync">Спробувати ще раз</button>
+    </div>
+}
+else if (items is null)
+{
+    <p><em>Завантаження…</em></p>
+}
+else if (items.Count == 0)
+{
+    <p>Записів ще немає.</p>
+}
+else
+{
+    <p class="hint">Підсвічено позиції із залишком менше за @lowStock.</p>
+    <table class="table">
+        <thead>
+            <tr><th>Артикул</th><th>Назва</th><th class="num">К-сть</th><th>Од.</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var item in items)
+            {
+                <tr class="@(item.Quantity < lowStock ? "low-stock" : null)">
+                    <td>@item.Sku</td>
+                    <td>@item.Name</td>
+                    <td class="num">@item.Quantity</td>
+                    <td>@item.Unit</td>
+                    <td class="actions">
+                        <a href="@($"products/{Uri.EscapeDataString(item.Id)}")">Редагувати</a>
+                        @if (pendingDelete == item.Id)
+                        {
+                            <span class="confirm">
+                                Видалити?
+                                <button class="btn btn-danger btn-sm" @onclick="() => DeleteAsync(item)">Так</button>
+                                <button class="btn btn-sm" @onclick="() => pendingDelete = null">Ні</button>
+                            </span>
+                        }
+                        else
+                        {
+                            <button class="btn btn-link" @onclick="() => pendingDelete = item.Id">Видалити</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<ProductModel>? items;
+    private string? error;
+    private string? message;
+    private bool messageIsError;
+    private string? pendingDelete;
+    private int lowStock;
+
+    // Дані вантажимо один раз при створенні компонента: параметрів маршруту в сторінки немає.
+    protected override async Task OnInitializedAsync()
+    {
+        lowStock = Config.GetValue("Ui:LowStockThreshold", 5);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        error = null;
+        items = null; // показати «Завантаження…»
+        try
+        {
+            items = await Api.ListAsync();
+        }
+        catch (HttpRequestException)   // Api не запущений або повернув помилку
+        {
+            error = ProductsApiClient.ApiUnavailable;
+        }
+        catch (TaskCanceledException)  // таймаут HttpClient
+        {
+            error = "Api не відповів вчасно.";
+        }
+    }
+
+    // Додатково 1: видалення з підтвердженням, список оновлюється без перезавантаження сторінки.
+    private async Task DeleteAsync(ProductModel item)
+    {
+        pendingDelete = null;
+        var result = await Api.DeleteAsync(item.Id);
+        messageIsError = !result.Ok;
+        message = result.Ok ? $"Видалено: {item.Sku}." : result.Message;
+        if (result.Ok)
+            items?.Remove(item);
+    }
+}
